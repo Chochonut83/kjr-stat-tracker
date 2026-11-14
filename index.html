@@ -1725,19 +1725,39 @@ function markChip(r,sel,obj){if(!obj)return;r.querySelectorAll(sel).forEach(x=>{
 
 function penSheetK(){
   const ed=EDIT&&EDIT.e&&!EDIT.isNew?EDIT.e:null;
-  let pl=ed&&ed.pl?(findP(ed.pl.n+"|"+ed.pl.name)||ed.pl):null,pi=ed?penIdxOf(ed):0;
+  let mode="single",pl=ed&&ed.pl?(findP(ed.pl.n+"|"+ed.pl.name)||ed.pl):null,pi=ed?penIdxOf(ed):0,pi2=0;
   sheet({title:ed?"Edit Rangers penalty":"Rangers penalty",stripe:"var(--amber)",okLabel:ed?"Save changes":"Add penalty",onClose:()=>{EDIT=null},
-    body:`<div class="lbl">Who took the penalty? <em id="plSel">${pl?esc("#"+pl.n+" "+pl.name):""}</em></div><div class="chips" id="plc">${chipsHTML("pl")}</div>${penSegHTML("pseg","inf",pi,ed?ed.inf:"")}${timeField()}`,
+    body:`${ed?"":`<div class="seg" id="pmode"><button data-m="single" class="on">Rangers only</button><button data-m="coin">Coincidental</button></div>`}
+      <div class="lbl">Who took the penalty? <em id="plSel">${pl?esc("#"+pl.n+" "+pl.name):""}</em></div><div class="chips" id="plc">${chipsHTML("pl")}</div>${penSegHTML("pseg","inf",pi,ed?ed.inf:"")}
+      <div id="coinO" hidden>
+        <div class="lbl coinh">${esc(S.opp)} penalty</div>
+        <div class="field"><label for="pno">${esc(S.opp)} player number (optional)</label><input id="pno" inputmode="numeric" maxlength="2" autocomplete="off" placeholder="Leave blank if you don't know"></div>
+        ${penSegHTML("pseg2","inf2",0,"",false)}
+        <p class="hint" style="font-size:13px">Coincidental penalties don't create a power play.</p>
+      </div>
+      <p class="err-msg" id="pErr"></p>
+      ${timeField()}`,
     mount:r=>{
       markChip(r,"#plc .chip",pl);
       r.querySelector("#plc").onclick=e=>{const b=e.target.closest(".chip");if(!b)return;r.querySelectorAll("#plc .chip").forEach(x=>x.classList.toggle("on",x===b));pl=findP(b.dataset.pl);r.querySelector("#plSel").textContent="#"+pl.n+" "+pl.name};
-      bindSeg(r,"pseg",b=>pi=+b.dataset.i);bindTime(r);
+      bindSeg(r,"pseg",b=>pi=+b.dataset.i);bindSeg(r,"pseg2",b=>pi2=+b.dataset.i);bindTime(r);
+      if(!ed)bindSeg(r,"pmode",b=>{mode=b.dataset.m;const c=mode==="coin";r.querySelector("#coinO").hidden=!c;r.querySelector(".sh-head h3").textContent=c?"Coincidental penalties":"Rangers penalty"});
       if(ed){if(ed.t!=null)r.querySelector("#tr").value=fmtT(ed.t);penEditFoot(r,ed)}
     },
     onOk:r=>{
+      const coin=mode==="coin",err=t=>{r.querySelector("#pErr").textContent=t};
       if(!pl){r.querySelector("#plSel").textContent="Pick a player";return false}
+      const nv=coin?r.querySelector("#pno").value.trim():"",no=/^\d{1,2}$/.test(nv)?+nv:null;
+      if(nv&&no===null){err("Use numbers only for the player number, or leave it blank.");return false}
       const t=readTime(r);if(t===undefined)return false;
-      const P=PENS[pi],inf=infOf(r),keep=ed&&ed.coin?{coin:true,cid:ed.cid,pp:false}:{};
+      const P=PENS[pi],inf=infOf(r);
+      if(coin){
+        const P2=PENS[pi2],inf2=infOf(r,"inf2"),cid=newId(),p=ctxP();
+        commitPen([{k:"pen",s:"K",p,t,pl:{n:pl.n,name:pl.name},pim:P[1],pp:false,label:P[0],inf,coin:true,cid},{k:"pen",s:"O",p,t,pim:P2[1],pp:false,label:P2[0],inf:inf2,no,coin:true,cid}],
+          `Coincidental · #${pl.n} ${pl.name} ${P[0]} · ${S.opp}${no!=null?" #"+no:""} ${P2[0]}`);
+        return;
+      }
+      const keep=ed&&ed.coin?{coin:true,cid:ed.cid,pp:false}:{};
       commitPen([{k:"pen",s:"K",p:ctxP(),t,pl:{n:pl.n,name:pl.name},pim:P[1],pp:P[2],label:P[0],inf,...keep}],`Penalty · #${pl.n} ${pl.name} · ${P[0]}${inf?" · "+inf:""}`);
     }});
 }
@@ -1941,7 +1961,7 @@ function viewFinal(){
     <button class="btn btn-navy btn-big" id="pphoto">Save player stats photo</button>
     <button class="btn btn-ghost" id="pcsv" hidden>Download player stats spreadsheet</button>
     ${VIEW==="game"?`<div class="row"><button class="btn btn-ghost" id="hback" style="flex:1">← Saved games</button><button class="btn btn-ghost" id="hdel" style="flex:1;color:var(--red-deep)">Delete game</button></div>`
-    :`<div class="row"><button class="btn btn-ghost" id="back" style="flex:1">↶ Back to game</button><button class="btn btn-navy" id="newg" style="flex:1">New game</button></div>
+    :`<div class="row"><button class="btn btn-ghost" id="back" style="flex:1">↶ Back to game</button><button class="btn btn-navy" id="newg" style="flex:1">End game</button></div>
     <button class="btn btn-ghost" id="hist">Saved games</button>`}
   </div></section>`;
   $("#photo").onclick=makePhoto;
@@ -1953,7 +1973,11 @@ function viewFinal(){
   if(VIEW==="game"){$("#hback").onclick=backToList;$("#hdel").onclick=deletePast;if(!isAdmin())$("#hdel").remove();else{$("#photo").insertAdjacentHTML("beforebegin",`<button class="btn btn-navy" id="gEdit">Edit game</button>`);$("#gEdit").onclick=startGameEdit}return}
   $("#hist").onclick=openHistory;
   $("#back").onclick=()=>{S.events.pop();S.phase="game";render();toast("Game reopened")};
-  $("#newg").onclick=()=>confirmSheet("Start a new game?","Save the summary photo first if you want to keep it. This game's stats will be cleared.","Start new game",()=>{S=fresh();render();scrollTo(0,0)});
+  $("#newg").onclick=()=>{
+    const done=()=>{S=fresh();VIEW=null;try{localStorage.removeItem(STORE)}catch(e){}if(typeof pending!=="undefined")pending=null;render();scrollTo(0,0);toast("Game saved. Ready for the next game.")};
+    const saved=S.gameId&&(localHist()[S.gameId]||(HLIST&&HLIST.some(g=>g.id===S.gameId)));
+    if(saved)done();else confirmSheet("End this game?","This game hasn't been saved to Saved games yet. Save the summary photos first if you want to keep it.","End game",done);
+  };
 }
 function statRows(c){
   return[
