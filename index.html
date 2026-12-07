@@ -258,6 +258,9 @@ h2{font-family:var(--f-display);font-weight:700;font-size:24px;text-transform:up
 .pp{font-size:10px;font-weight:800;letter-spacing:.06em;padding:2px 5px;border-radius:5px;background:var(--amber);color:var(--ink);vertical-align:2px;margin-left:4px}
 .pp.gwg{background:var(--good);color:#fff}
 .pp.sh{background:var(--red);color:#fff}
+.pp.ps{background:var(--navy);color:#fff}
+.psw{display:flex;flex-direction:column;gap:14px}
+.psw[hidden],.seg[hidden],.lbl[hidden]{display:none}
 .empty{color:var(--ink-2);font-size:14px;margin:0}
 .photo-wrap{display:flex;flex-direction:column;gap:12px;align-items:center}
 .photo-wrap img{width:100%;max-width:420px;border-radius:10px;border:1px solid var(--line);box-shadow:0 8px 24px rgba(0,0,0,.18);-webkit-touch-callout:default;user-select:auto}
@@ -450,7 +453,7 @@ function viewHistory(){
       ${hNote?`<p class="hint">${esc(hNote)}</p>`:""}
       ${games.length?`<div class="hlist">${games.map(g=>{const d=new Date(g.start),[r,rc]=res(g);return`<div class="hitem"><button class="hrow" data-g="${esc(g.id)}">
         ${logoHTML(g.opp,"hlogo")}
-        <span class="hmid"><b>vs ${esc(g.opp)}</b><small>${d.toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric",year:"numeric"})}${g.timeKnown===false?"":" · "+d.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"})}${g.summary?" · from photos":""}${g.trackedBy?" · "+esc(g.trackedBy):""}</small></span>
+        <span class="hmid"><b>vs ${esc(g.opp)}</b><small>${d.toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric",year:"numeric"})}${g.timeKnown===false?"":" · "+d.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"})}${g.summary?(g.src==="sheet"?" · from spreadsheet":" · from photos"):""}${g.trackedBy&&g.src!=="sheet"?" · "+esc(g.trackedBy):""}</small></span>
         <span class="hres ${rc}"><i>${r}${g.ot?" OT":""}</i>${g.k}–${g.o}</span></button>${HEDIT?`<button class="hdelbtn" data-d="${esc(g.id)}" aria-label="Delete game vs ${esc(g.opp)}">Delete</button>`:""}</div>`}).join("")}</div>`
       :`<p class="empty">${HLIST===null&&!hNote?"Loading saved games…":"No saved games yet. A game is saved here automatically when you end it."}</p>`}
     </div>
@@ -482,29 +485,45 @@ function gameSummary(g){
   }finally{S=keep;EDIT=keepE}
   SUMCACHE.set(ck,out);return out;
 }
+/* Player names: same number + same (or nearly the same) last name = same player, so "Tommy"/"Thomas" or a spelling slip still match,
+   while two call-ups who wore the same number stay separate. */
+const normNm=s=>String(s||"").toLowerCase().normalize("NFD").replace(/[^a-z ]/g,"").replace(/\s+/g," ").trim();
+const lastNm=s=>{const w=normNm(s).split(" ");return w[w.length-1]||""};
+function lev(a,b){const d=[];for(let i=0;i<=a.length;i++){d[i]=[i];for(let j=1;j<=b.length;j++)d[i][j]=i?Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1)):j}return d[a.length][b.length]}
+const sameName=(a,b)=>{const x=lastNm(a),y=lastNm(b);return !x||!y||x===y||(Math.min(x.length,y.length)>3&&lev(x,y)<=2)};
+function playerKeyer(){const CL=new Map();return(n,name)=>{n=String(n);if(!CL.has(n))CL.set(n,[]);const c=CL.get(n);let i=c.findIndex(x=>sameName(x,name));if(i<0){c.push(name);i=c.length-1}return n+"#"+i}}
+/* Player and goalie season totals brought in from a spreadsheet (games before the app). Not a game, so it isn't in the games list. */
+function seasonTotalsRec(){const m={},h=localHist();for(const id in h)m[id]=h[id];if(HLIST)for(const g of HLIST)m[g.id]=g;return Object.values(m).find(g=>g&&g.kind==="totals"&&g.totals&&!GONE.has(g.id))||null}
 function seasonStats(){
   const games=allGames().map(gameSummary);
   const z=()=>({sh:0,pim:0,ppg:0,ppo:0,fo:0,shg:0});
-  const T={gp:games.length,w:0,l:0,t:0,otw:0,otl:0,gf:0,ga:0,K:z(),O:z()};
-  const P=new Map(),G=new Map();
+  const T={gp:games.length,w:0,l:0,t:0,otw:0,otl:0,gf:0,ga:0,K:z(),O:z(),osa:0,oga:0,svgp:0,extra:null};
+  const P=new Map(),G=new Map(),pk=playerKeyer(),gk=playerKeyer();
+  const getP=p=>{const key=pk(p.n,p.name);if(!P.has(key))P.set(key,{n:n0(p.n),name:p.name,GP:0,G:0,A:0,PM:0,PIM:0,PPG:0,SHG:0,GWG:0,FOW:0,FOL:0});return P.get(key)};
+  const getG=q=>{const key=gk(q.n,q.name);if(!G.has(key))G.set(key,{n:n0(q.n),name:q.name,GP:0,w:0,l:0,t:0,sa:0,ga:0,sec:0,eq:0});return G.get(key)};
   for(const g of games){
     const k=n0(g.k),o=n0(g.o);T.gf+=k;T.ga+=o;
     if(k>o){T.w++;if(g.ot)T.otw++}else if(k<o){T.l++;if(g.ot)T.otl++}else T.t++;
     for(const s of["K","O"])for(const f in T[s])T[s][f]+=n0(g[s]&&g[s][f]);
+    if(g.O&&g.O.sh!=null){T.osa+=n0(g.O.sh);T.oga+=o;T.svgp++}
     for(const p of g.players||[]){
-      const key=String(p.n);if(!P.has(key))P.set(key,{n:n0(p.n),name:p.name,GP:0,G:0,A:0,PM:0,PIM:0,PPG:0,SHG:0,GWG:0,FOW:0,FOL:0});
-      const x=P.get(key);x.name=p.name||x.name;x.GP++;for(const f of["G","A","PM","PIM","PPG","SHG","GWG","FOW","FOL"])x[f]+=n0(p[f]);
+      const x=getP(p);x.name=p.name||x.name;x.GP++;for(const f of["G","A","PM","PIM","PPG","SHG","GWG","FOW","FOL"])x[f]+=n0(p[f]);
     }
     const gl=(g.goalies||[]).filter(x=>n0(x.sec)>0||n0(x.sa)>0);
     const dec=gl.slice().sort((a,b)=>n0(b.sec)-n0(a.sec))[0];
     for(const q of gl){
-      const key=String(q.n);if(!G.has(key))G.set(key,{n:n0(q.n),name:q.name,GP:0,w:0,l:0,t:0,sa:0,ga:0,sec:0,eq:0});
-      const x=G.get(key);x.name=q.name||x.name;x.GP++;x.sa+=n0(q.sa);x.ga+=n0(q.ga);x.sec+=n0(q.sec);x.eq+=n0(q.sec)/(n0(g.regSec)||2520);
+      const x=getG(q);x.name=q.name||x.name;x.GP++;x.sa+=n0(q.sa);x.ga+=n0(q.ga);x.sec+=n0(q.sec);x.eq+=n0(q.sec)/(n0(g.regSec)||2520);
       if(q===dec){if(k>o)x.w++;else if(k<o)x.l++;else x.t++}
     }
   }
-  const skaters=[...P.values()].map(x=>({...x,P:x.G+x.A}));
-  return{T,skaters,goalies:[...G.values()],games};
+  const X=seasonTotalsRec();
+  if(X){const t=X.totals;T.extra=t;
+    for(const p of t.players||[]){const x=getP(p);if(!x.name)x.name=p.name;x.GP+=n0(p.GP);for(const f of["G","A","PM","PIM","PPG","SHG","GWG","FOW","FOL"])x[f]+=n0(p[f])}
+    for(const q of t.goalies||[]){const x=getG(q);if(!x.name)x.name=q.name;for(const f of["GP","w","l","t","sa","ga","sec","eq"])x[f]+=n0(q[f])}
+    T.osa+=n0(t.osa);T.oga+=n0(t.oga);T.svgp+=n0(t.games);
+  }
+  const skaters=[...P.values()].filter(x=>x.GP||x.G||x.A||x.PIM||x.PM||x.FOW||x.FOL).map(x=>({...x,P:x.G+x.A}));
+  return{T,skaters,goalies:[...G.values()].filter(x=>x.GP||x.sa||x.sec),games};
 }
 const per=(v,gp)=>gp?(v/gp).toFixed(1):"—";
 const SCOLS=[["GP","GP"],["G","G"],["A","A"],["P","P"],["PM","+/-"],["PIM","PIM"],["PPG","PPG"],["SHG","SHG"],["GWG","GWG"],["FO","FO"],["FOP","FO%"]];
@@ -520,13 +539,13 @@ function viewSeason(){
     ["Goals against",T.ga,`${per(T.ga,T.gp)} per game`],
     ["Goal differential",(T.gf-T.ga>0?"+":"")+(T.gf-T.ga),""],
     ["Shots for",K.sh,`${per(K.sh,T.gp)} per game`],
-    ["Shots against",O.sh,`${per(O.sh,T.gp)} per game`],
+    ["Shots against",T.osa,`${per(T.osa,T.svgp)} per game`],
     ["Shooting %",pct(T.gf,K.sh),""],
     ["Power play",pct(K.ppg,K.ppo),`${K.ppg} for ${K.ppo}`],
     ["Penalty kill",pct(O.ppo-O.ppg,O.ppo),`${O.ppo-O.ppg} of ${O.ppo}`],
     ["Shorthanded goals",K.shg,`${O.shg} against`],
     ["Faceoff %",pct(K.fo,K.fo+O.fo),`${K.fo} of ${K.fo+O.fo}`],
-    ["Save %",svp(O.sh-T.ga,O.sh),`${O.sh-T.ga} saves on ${O.sh}`],
+    ["Save %",svp(T.osa-T.oga,T.osa),`${T.osa-T.oga} saves on ${T.osa}`],
     ["Goals against avg",T.gp?(T.ga/T.gp).toFixed(2):"—",""],
     ["Penalty minutes",K.pim,`${per(K.pim,T.gp)} per game`],
   ];
@@ -535,6 +554,7 @@ function viewSeason(){
     ${brand()}
     <div class="card">
       <div class="row" style="justify-content:space-between"><h2>Season stats</h2><span class="tag">${T.gp} game${T.gp===1?"":"s"}</span></div>
+      ${T.extra?`<p class="hint" style="font-size:13px">Includes the season spreadsheet: team stats for ${n0(T.extra.games)} earlier game${n0(T.extra.games)===1?"":"s"}, and player and goalie totals up to ${esc(new Date(T.extra.through+"T12:00").toLocaleDateString(undefined,{month:"short",day:"numeric"}))}.</p>`:""}
       ${T.gp?`<div class="srec"><div><b>${T.w}</b><small>WINS</small></div><div><b>${T.l}</b><small>LOSSES</small></div><div><b>${T.t}</b><small>TIES</small></div></div>`:`<p class="empty">No saved games yet. Season stats fill in as games are saved.</p>`}
     </div>
     ${T.gp?`<div class="card"><h2>Team</h2>
@@ -564,7 +584,7 @@ async function seasonCSV(){
   const {T,skaters,goalies,games}=seasonStats(),K=T.K,O=T.O;
   const q=v=>{v=String(v??"");return/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
   const rows=[["Kitchener Jr Rangers season stats"],["Games",T.gp,"Record",`${T.w}-${T.l}-${T.t}`,"OT wins",T.otw,"OT losses",T.otl],[],
-    ["Goals for",T.gf],["Goals against",T.ga],["Shots for",K.sh],["Shots against",O.sh],["PP goals",K.ppg],["PP chances",K.ppo],["PP%",K.ppo?(K.ppg/K.ppo*100).toFixed(1):""],
+    ["Goals for",T.gf],["Goals against",T.ga],["Shots for",K.sh],["Shots against",T.osa],["PP goals",K.ppg],["PP chances",K.ppo],["PP%",K.ppo?(K.ppg/K.ppo*100).toFixed(1):""],
     ["PK goals against",O.ppg],["Times shorthanded",O.ppo],["PK%",O.ppo?((O.ppo-O.ppg)/O.ppo*100).toFixed(1):""],["Faceoffs won",K.fo],["Faceoffs lost",O.fo],["PIM",K.pim],[],
     ["#","Player","GP","G","A","PTS","+/-","PIM","PPG","SHG","GWG","FOW","FOL","FO%"],
     ...skSort(skaters).map(x=>[x.n,x.name,x.GP,x.G,x.A,x.P,x.PM,x.PIM,x.PPG,x.SHG,x.GWG,x.FOW,x.FOL,x.FOW+x.FOL?(x.FOW/(x.FOW+x.FOL)*100).toFixed(1):""]),
@@ -626,7 +646,7 @@ function reviewFromRecord(g){
   Object.assign(R,{id:g.id,opp:g.opp,date:`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`,
     time:g.timeKnown===false?"":`${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`,
     k:g.k,o:g.o,ot:!!g.ot,lens:(g.lens||[12,15,15]).slice(),K:{...R.K,...s.K},O:{...R.O,...s.O},
-    players:(s.players||[]).map(p=>({...p})),goalies:(s.goalies||[]).map(q=>({...q})),photos:{...(g.photos||{})}});
+    players:(s.players||[]).map(p=>({...p})),goalies:(s.goalies||[]).map(q=>({...q})),photos:{...(g.photos||{})},src:g.src||null});
   return R;
 }
 function addFromPhotos(){
@@ -728,7 +748,7 @@ function readReview(strict){
   const R=RV,v=id=>{const e=document.getElementById(id);return e?e.value.trim():""};
   R.opp=v("rvOpp");R.date=v("rvDate");R.time=v("rvTime");R.k=n0(v("rvK"));R.o=n0(v("rvO"));R.ot=document.getElementById("rvOT").checked;
   R.lens=[0,1,2].map(i=>n0(v("rvL"+i))||R.lens[i]);
-  for(const f of["sh","pim","ppg","ppo","fo","shg"]){R.K[f]=n0(v("rvK_"+f));R.O[f]=n0(v("rvO_"+f))}
+  const nb=x=>x===""?null:n0(x);for(const f of["sh","pim","ppg","ppo","fo","shg"]){R.K[f]=nb(v("rvK_"+f));R.O[f]=nb(v("rvO_"+f))}
   const PF=["G","A","PM","PIM","PPG","SHG","GWG","FOW","FOL"];
   R.goalies=[...document.querySelectorAll("#rvG tr")].map(tr=>{const i=tr.querySelectorAll("input");return{n:n0(i[0].value),name:i[1].value.trim(),sa:n0(i[2].value),ga:n0(i[3].value),sec:toSec(i[4].value)||n0(i[4].value)*60}});
   R.players=[...document.querySelectorAll("#rvP tr")].map(tr=>{const i=tr.querySelectorAll("input"),p={n:n0(i[0].value),name:i[1].value.trim()};PF.forEach((f,j)=>p[f]=n0(String(i[2+j].value).replace("−","-")));return p});
@@ -749,7 +769,7 @@ async function saveReview(){
     if(as){for(const k of["team","players"])if(R.files[k]){try{const f=R.files[k];const res=await as.upload(f,f.type?undefined:{type:"image/jpeg"});if(photos[k]&&photos[k]!==res.id){try{await as.delete(photos[k])}catch(e){}}photos[k]=res.id}catch(e){photoNote=" The photos couldn't be stored, but the numbers were saved."}}}
     else photoNote=" Only admins can store photos, so the numbers were saved without them.";
   }
-  const rec={trackerUid:ME,trackedBy:"Added by "+TEAM.name,id:R.id||newId(),kind:"upload",start,timeKnown:!!R.time,savedAt:Date.now(),opp:R.opp,k:R.k,o:R.o,ot:R.ot,lens:R.lens,photos,
+  const rec={...(R.src?{src:R.src}:{}),trackerUid:ME,trackedBy:"Added by "+TEAM.name,id:R.id||newId(),kind:"upload",start,timeKnown:!!R.time,savedAt:Date.now(),opp:R.opp,k:R.k,o:R.o,ot:R.ot,lens:R.lens,photos,
     summary:{regSec:R.lens.reduce((a,b)=>a+b,0)*60,K:R.K,O:R.O,players:R.players.filter(p=>p.n||p.name),goalies:R.goalies.filter(q=>q.n||q.name)}};
   const h=localHist();h[rec.id]={...rec,synced:false};setLocalHist(h);GONE.delete(rec.id);
   if(HLIST){HLIST=HLIST.filter(g=>g.id!==rec.id);HLIST.push(rec)}
@@ -762,10 +782,11 @@ function openUpload(g){UPG=g;VIEW="up";render();scrollTo(0,0)}
 function viewUpload(){
   const g=UPG,s=g.summary||{},K={...s.K},O={...s.O},d=new Date(g.start);
   const res=g.k>g.o?"WIN":g.k<g.o?"LOSS":"TIE";
-  const rows=[["Shots",O.sh,K.sh],["PIM",O.pim,K.pim],["Power play",`${pct(O.ppg,O.ppo)}<small>${n0(O.ppg)} for ${n0(O.ppo)}</small>`,`${pct(K.ppg,K.ppo)}<small>${n0(K.ppg)} for ${n0(K.ppo)}</small>`],
-    ["Penalty kill",`${pct(K.ppo-K.ppg,K.ppo)}<small>${n0(K.ppo)-n0(K.ppg)} of ${n0(K.ppo)}</small>`,`${pct(O.ppo-O.ppg,O.ppo)}<small>${n0(O.ppo)-n0(O.ppg)} of ${n0(O.ppo)}</small>`],
+  const dash=v=>v==null?"—":v,ppx=(a,b)=>b==null?"—":`${pct(a,b)}<small>${n0(a)} for ${n0(b)}</small>`,pkx=(a,b)=>b==null?"—":`${pct(b-a,b)}<small>${n0(b)-n0(a)} of ${n0(b)}</small>`;
+  const rows=[["Shots",dash(O.sh),dash(K.sh)],["PIM",dash(O.pim),dash(K.pim)],["Power play",ppx(O.ppg,O.ppo),ppx(K.ppg,K.ppo)],
+    ["Penalty kill",pkx(K.ppg,K.ppo),pkx(O.ppg,O.ppo)],
     ["Faceoffs won",`${n0(O.fo)}<small>of ${n0(O.fo)+n0(K.fo)}</small>`,`${n0(K.fo)}<small>of ${n0(O.fo)+n0(K.fo)}</small>`],
-    ["Save %",svp(n0(K.sh)-g.k,K.sh),svp(n0(O.sh)-g.o,O.sh)]];
+    ["Save %",K.sh==null?"—":svp(n0(K.sh)-g.k,K.sh),O.sh==null?"—":svp(n0(O.sh)-g.o,O.sh)]];
   const pl=(s.players||[]).map(p=>({...p,P:n0(p.G)+n0(p.A)})).sort((a,b)=>b.P-a.P||b.G-a.G||a.n-b.n);
   $("#app").innerHTML=`<section class="screen"><div class="wrap">
     ${brand()}
@@ -776,7 +797,8 @@ function viewUpload(){
         <div>${logoHTML(HOME,"")}<div class="tn">Kitchener Jr Rangers</div></div>
       </div>
       <p class="meta">${res} · ${d.toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric",year:"numeric"})}${g.timeKnown===false?"":" · Start "+d.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"})}</p>
-      <p class="meta"><span class="tag">Added from photos</span></p>
+      <p class="meta"><span class="tag">${g.src==="sheet"?"From the season spreadsheet":"Added from photos"}</span></p>
+      ${g.src==="sheet"?`<p class="hint" style="text-align:center;font-size:13px">Played before the app. Only the stats kept in the spreadsheet are shown; a dash means it wasn't recorded.</p>`:""}
     </div>
     ${g.photos&&(g.photos.team||g.photos.players)?`<div class="card"><h2>Photos</h2><div class="upphotos">${["team","players"].filter(k=>g.photos[k]).map(k=>`<figure><img data-photo="${esc(g.photos[k])}" alt="${k==="team"?"Team summary":"Player stats"} photo" loading="lazy"><figcaption>${k==="team"?"Team summary":"Player stats"}</figcaption></figure>`).join("")}</div></div>`:""}
     <div class="card"><h2>Team stats</h2>
@@ -1051,6 +1073,7 @@ function settingsSheet(){
       ${isAdmin()?`<div class="lbl">Admin</div><p class="hint">You're an admin on this phone. You can add games from photos, fix or delete any saved game, and change the team code.</p>
         <button class="btn btn-ghost" id="sOpps">Saved opponent teams (${CUSTOM_OPPS.length})</button>
         <button class="btn btn-ghost" id="sRoster">Team roster (${teamRoster().length} players)</button>
+        <button class="btn btn-ghost" id="sSheet">Import past games from a spreadsheet</button>
         <button class="btn btn-ghost" id="sImport" hidden>Import games from the original app</button>
         <button class="btn btn-ghost" id="sMove">Change team code</button>`
       :`<div class="lbl">Admin</div><div class="row"><input id="sAdmin" placeholder="Admin code" autocomplete="off" autocapitalize="none" style="flex:1;min-width:0;border:2px solid var(--line);border-radius:10px;padding:11px 12px;font-size:16px"><button class="btn btn-ghost" id="sAdminGo">Unlock</button></div>`}
@@ -1062,6 +1085,7 @@ function settingsSheet(){
       const ag=r.querySelector("#sAdminGo");if(ag)ag.onclick=async()=>{const c=r.querySelector("#sAdmin").value.trim();if(!c)return err("Enter the admin code.");
         try{await TDB.set(tpath("admins",ME),{code:c,name:TEAM.name,at:Date.now()});setTeam({...TEAM,admin:true});toast("Admin unlocked");close();render()}
         catch(e){err(e.code==="permission_denied"?"That admin code isn't right.":"Couldn't check the code. Are you online?")}};
+      const sx=r.querySelector("#sSheet");if(sx)sx.onclick=()=>{close();sheetImportStart()};
       const mv=r.querySelector("#sMove");if(mv)mv.onclick=()=>{close();moveTeamSheet()};
       const op=r.querySelector("#sOpps");if(op)op.onclick=()=>{close();oppsSheet()};
       const ro=r.querySelector("#sRoster");if(ro)ro.onclick=()=>{close();rosterSheet()};
@@ -1258,18 +1282,18 @@ const whenTxt=e=>e&&e.t!=null?`${PER(e.p)} · ${fmtT(e.t)}`:e&&e.p?PER(e.p)+(e.p
 function lastPlayText(e){
   const opp=S.opp||"Opponent";
   if(!e)return"Waiting for the first play";
-  if(e.k==="shot")return`Shot on net · ${e.s==="K"?"Rangers":opp}`;
+  if(e.k==="shot")return e.ps?`Penalty shot saved · ${e.s==="K"?"Rangers":opp}`:`Shot on net · ${e.s==="K"?"Rangers":opp}`;
   if(e.k==="fo"){
     if(e.s==="K")return e.pl?`Faceoff win by ${fullP(e.pl)}`:"Faceoff win · Rangers";
     return e.pl?`Faceoff win · ${opp} (lost by ${fullP(e.pl)})`:`Faceoff win · ${opp}`;
   }
   if(e.k==="goal"){
-    const tg=e.type==="PP"?" (power play)":e.type==="SH"?" (shorthanded)":"";
+    const tg=e.type==="PP"?" (power play)":e.type==="SH"?" (shorthanded)":e.type==="PS"?" (penalty shot)":"";
     if(e.s!=="K")return`Goal · ${opp}${tg}`;
     const as=[e.a1,e.a2].filter(Boolean).map(fullP);
-    return`GOAL · ${fullP(e.sc)}${tg} · ${as.length?"Assists: "+as.join(", "):"Unassisted"}`;
+    return`GOAL · ${fullP(e.sc)}${tg}${e.type==="PS"?"":` · ${as.length?"Assists: "+as.join(", "):"Unassisted"}`}`;
   }
-  if(e.k==="pen")return`${e.coin?"Coincidental penalty":"Penalty"} · ${penWho(e)} · ${e.label}${e.inf?" "+e.inf:""}`;
+  if(e.k==="pen")return e.ps?`Penalty · ${penWho(e)} · ${penText(e)}`:`${e.coin?"Coincidental penalty":"Penalty"} · ${penWho(e)} · ${e.label}${e.inf?" "+e.inf:""}`;
   if(e.k==="gch")return`Goalie change · ${fullP(e.g)} in net`;
   if(e.k==="end")return e.final?"End of game":`End of the ${PER(e.p)} period`;
   return"";
@@ -1278,10 +1302,10 @@ let LASTPLAYSEEN=null;
 function liveDetailHTML(){
   const ev=S.events||[],last=ev[ev.length-1],goals=ev.filter(e=>e.k==="goal"),pens=ev.filter(e=>e.k==="pen");
   const key=ev.length+":"+(last?JSON.stringify(last):"");const fresh=LASTPLAYSEEN!==null&&key!==LASTPLAYSEEN;LASTPLAYSEEN=key;
-  const tag=t=>t==="PP"?`<span class="pp">PP</span>`:t==="SH"?`<span class="pp sh">SH</span>`:"";
+  const tag=t=>t==="PP"?`<span class="pp">PP</span>`:t==="SH"?`<span class="pp sh">SH</span>`:t==="PS"?`<span class="pp ps">PS</span>`:"";
   return`<div class="livedet">
     <div class="card lpcard ${fresh?"new":""}"><div class="lbl">Last play</div><div class="lptxt">${esc(lastPlayText(last))}</div>${last&&whenTxt(last)?`<small class="lpwhen">${esc(whenTxt(last))}</small>`:""}</div>
-    <div class="card"><div class="lbl">Goals <em>${goals.length}</em></div>${goals.length?`<div class="glist">${goals.map(e=>`<div class="gl ${e.s==="K"?"k":"o"}"><div class="when"><b>${PER(e.p)}</b>${fmtT(e.t)}</div><div class="who">${e.s==="K"?`<b>${esc(fullP(e.sc))}</b>${tag(e.type)}<div>${e.a1?"Assists: "+[e.a1,e.a2].filter(Boolean).map(a=>esc(fullP(a))).join(", "):"Unassisted"}</div>`:`<b>${esc(S.opp)}</b>${tag(e.type)}`}</div></div>`).join("")}</div>`:`<p class="empty">No goals yet.</p>`}</div>
+    <div class="card"><div class="lbl">Goals <em>${goals.length}</em></div>${goals.length?`<div class="glist">${goals.map(e=>`<div class="gl ${e.s==="K"?"k":"o"}"><div class="when"><b>${PER(e.p)}</b>${fmtT(e.t)}</div><div class="who">${e.s==="K"?`<b>${esc(fullP(e.sc))}</b>${tag(e.type)}<div>${e.a1?"Assists: "+[e.a1,e.a2].filter(Boolean).map(a=>esc(fullP(a))).join(", "):e.type==="PS"?"Penalty shot":"Unassisted"}</div>`:`<b>${esc(S.opp)}</b>${tag(e.type)}`}</div></div>`).join("")}</div>`:`<p class="empty">No goals yet.</p>`}</div>
     <div class="card"><div class="lbl">Penalties <em>${pens.length}</em></div>${pens.length?`<div class="glist">${pens.map(e=>`<div class="gl ${e.s==="K"?"k":"o"}"><div class="when"><b>${PER(e.p)}</b>${fmtT(e.t)}</div><div class="who"><b>${esc(penWho(e))}</b><div>${esc(penText(e))}</div></div></div>`).join("")}</div>`:`<p class="empty">No penalties yet.</p>`}</div>
   </div>`;
 }
@@ -1311,7 +1335,7 @@ function viewGameEdit(){
   const teams=Object.keys(LOGOS).filter(n=>n!==HOME).sort(),d=new Date(S.start||Date.now()),{c}=calc();
   const ds=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`,ts=`${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`;
   const goals=S.events.filter(e=>e.k==="goal"),pens=S.events.filter(e=>e.k==="pen");
-  const tag=t=>t==="PP"?`<span class="pp">PP</span>`:t==="SH"?`<span class="pp sh">SH</span>`:"";
+  const tag=t=>t==="PP"?`<span class="pp">PP</span>`:t==="SH"?`<span class="pp sh">SH</span>`:t==="PS"?`<span class="pp ps">PS</span>`:"";
   $("#app").innerHTML=`<section class="screen"><div class="wrap">
     ${brand()}
     <div class="card">
@@ -1322,7 +1346,7 @@ function viewGameEdit(){
       <p class="err-msg" id="geErr"></p>
     </div>
     <div class="card"><div class="row" style="justify-content:space-between"><h2>Goals</h2><button class="minibtn" id="geAddG">+ Add goal</button></div>
-      ${goals.length?`<div class="hlist">${goals.map((e,i)=>`<button class="hrow gerow" data-g="${i}" style="grid-template-columns:56px 1fr auto"><span class="when" style="font-family:var(--f-display);font-weight:700;line-height:1.1"><b style="display:block;font-size:18px">${PER(e.p)}</b>${fmtT(e.t)}</span><span class="hmid"><b>${e.s==="K"?esc(`#${e.sc.n} ${e.sc.name}`):esc(S.opp)} ${tag(e.type)}</b><small>${e.s==="K"?(e.a1?"Assists: "+[e.a1,e.a2].filter(Boolean).map(a=>"#"+a.n).join(", "):"Unassisted"):"Opponent goal"}</small></span><span class="tag">Edit</span></button>`).join("")}</div>`:`<p class="empty">No goals.</p>`}
+      ${goals.length?`<div class="hlist">${goals.map((e,i)=>`<button class="hrow gerow" data-g="${i}" style="grid-template-columns:56px 1fr auto"><span class="when" style="font-family:var(--f-display);font-weight:700;line-height:1.1"><b style="display:block;font-size:18px">${PER(e.p)}</b>${fmtT(e.t)}</span><span class="hmid"><b>${e.s==="K"?esc(`#${e.sc.n} ${e.sc.name}`):esc(S.opp)} ${tag(e.type)}</b><small>${e.s==="K"?(e.a1?"Assists: "+[e.a1,e.a2].filter(Boolean).map(a=>"#"+a.n).join(", "):e.type==="PS"?"Penalty shot":"Unassisted"):(e.type==="PS"?"Opponent penalty shot":"Opponent goal")}</small></span><span class="tag">Edit</span></button>`).join("")}</div>`:`<p class="empty">No goals.</p>`}
     </div>
     <div class="card"><div class="row" style="justify-content:space-between"><h2>Penalties</h2><button class="minibtn" id="geAddP">+ Add penalty</button></div>
       ${pens.length?`<div class="hlist">${pens.map((e,i)=>`<button class="hrow gerow" data-p="${i}" style="grid-template-columns:56px 1fr auto"><span class="when" style="font-family:var(--f-display);font-weight:700;line-height:1.1"><b style="display:block;font-size:18px">${PER(e.p)}</b>${fmtT(e.t)}</span><span class="hmid"><b>${esc(penWho(e))}</b><small>${esc(penText(e))}</small></span><span class="tag">Edit</span></button>`).join("")}</div>`:`<p class="empty">No penalties.</p>`}
@@ -1370,6 +1394,169 @@ async function saveGameEdit(){
   const h=localHist();if(h[g.id]){h[g.id]={...rec,synced:true};setLocalHist(h)}
   if(HLIST){HLIST=HLIST.filter(x=>x.id!==g.id);HLIST.push(rec)}
   GEDIT=null;openPast(g.id);toast("Game updated");
+}
+
+/* ---------- admins: bring in games played before the app, from the season spreadsheet (.xlsx) ---------- */
+// A tiny .xlsx reader: an .xlsx file is a zip of XML files.
+async function readXlsx(file){
+  const buf=await file.arrayBuffer(),dv=new DataView(buf),u8=new Uint8Array(buf),td=new TextDecoder();
+  let e=u8.length-22;while(e>=0&&dv.getUint32(e,true)!==0x06054b50)e--;
+  if(e<0)throw new Error("That file isn't an Excel spreadsheet (.xlsx).");
+  const files=new Map();let off=dv.getUint32(e+16,true);
+  for(let i=0,n=dv.getUint16(e+10,true);i<n;i++){
+    const method=dv.getUint16(off+10,true),csize=dv.getUint32(off+20,true),nl=dv.getUint16(off+28,true),xl=dv.getUint16(off+30,true),cl=dv.getUint16(off+32,true),lho=dv.getUint32(off+42,true);
+    const name=td.decode(u8.subarray(off+46,off+46+nl)),start=lho+30+dv.getUint16(lho+26,true)+dv.getUint16(lho+28,true);
+    files.set(name.replace(/^\//,""),{method,data:u8.subarray(start,start+csize)});off+=46+nl+xl+cl;
+  }
+  const text=async name=>{const f=files.get(name);if(!f)return null;if(f.method===0)return td.decode(f.data);
+    if(typeof DecompressionStream==="undefined")throw new Error("This phone's browser is too old to open spreadsheets. Try a computer, or update the phone.");
+    return td.decode(await new Response(new Blob([f.data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer())};
+  const xml=s=>new DOMParser().parseFromString(s,"application/xml");
+  const kids=(el,tag)=>[...el.getElementsByTagName("*")].filter(x=>x.localName===tag);
+  const wb=await text("xl/workbook.xml");if(!wb)throw new Error("That file isn't an Excel spreadsheet (.xlsx).");
+  const rels={};const rx=await text("xl/_rels/workbook.xml.rels");if(rx)for(const r of kids(xml(rx),"Relationship"))rels[r.getAttribute("Id")]=r.getAttribute("Target");
+  const ss=[];const sx=await text("xl/sharedStrings.xml");if(sx)for(const si of kids(xml(sx),"si"))ss.push(kids(si,"t").map(t=>t.textContent).join(""));
+  const sheets=[];
+  for(const sh of kids(xml(wb),"sheet")){
+    const rid=[...sh.attributes].find(a=>a.localName==="id"&&a.name!=="sheetId");let tgt=rels[rid&&rid.value]||"";
+    tgt=tgt.startsWith("/")?tgt.slice(1):"xl/"+tgt.replace(/^\.\//,"");
+    const sx2=await text(tgt);if(!sx2)continue;
+    const rows=[];
+    for(const r of kids(xml(sx2),"row")){const row=[];
+      for(const c of kids(r,"c")){const ref=c.getAttribute("r")||"",col=[...ref.replace(/\d+/g,"")].reduce((a,ch)=>a*26+ch.charCodeAt(0)-64,0)-1,t=c.getAttribute("t");
+        const v=kids(c,"v")[0],is=kids(c,"is")[0];let val=v?v.textContent:is?kids(is,"t").map(x=>x.textContent).join(""):"";
+        if(t==="s")val=ss[+val]??"";else if(t!=="str"&&t!=="inlineStr"&&t!=="b"&&val!==""&&!isNaN(+val))val=+val;
+        row[col<0?row.length:col]=val}
+      rows[(+r.getAttribute("r")||rows.length+1)-1]=row}
+    sheets.push({name:sh.getAttribute("name"),rows:rows.map(r=>r||[])});
+  }
+  return sheets;
+}
+const SHEET_ALIASES={"sarnia lambton sting":"Sarnia Jr Sting","sarnia sting":"Sarnia Jr Sting","windsor spitfires":"Windsor Spitfires","ajax pickering raiders":"AP Raiders","rochester saints":"Saints Hockey Club","elgin middlesex canucks":"Elgin Canucks","guelph gryphons":"Guelph Jr Gryphons"};
+const teamTok=s=>String(s||"").toLowerCase().replace(/\b(u|under)?1[0-9]u?\b|\baaa\b|\btravel\b|\bjr\b|\bjunior\b|\bhockey\b|\bclub\b/g," ").replace(/[^a-z0-9]+/g," ").trim();
+function sheetTeam(raw){
+  let n=String(raw||"").replace(/^\s*(@|vs\.?|at)\s+/i,"").replace(/\s+\b(U|under\s*)?1\d\s*U?\b.*$/i,"").replace(/\s+AAA\b.*$/i,"").replace(/\./g,"").replace(/\s+/g," ").trim();
+  const t=teamTok(n);if(SHEET_ALIASES[t])return SHEET_ALIASES[t];
+  const known=Object.keys(LOGOS).filter(k=>k!==HOME);
+  return known.find(k=>teamTok(k)===t)||n;
+}
+const sameTeam=(a,b)=>{const A=new Set(teamTok(a).split(" ").filter(w=>w.length>2)),B=teamTok(b).split(" ").filter(w=>w.length>2);return B.some(w=>A.has(w))};
+const ymd=ms=>{const d=new Date(ms);return`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`};
+const cellN=v=>{if(v==null||v===""||v==="-")return 0;const x=Number(String(v).replace("−","-"));return isFinite(x)?x:0};
+const mmss=v=>{if(typeof v==="number")return Math.round(v*86400);const m=String(v||"").match(/^(\d+):(\d{2})/);return m?(+m[1])*60+(+m[2]):0};
+function parseSeasonSheet(sheets){
+  const find=(...need)=>{for(const s of sheets)for(let i=0;i<Math.min(5,s.rows.length);i++){const h=(s.rows[i]||[]).map(x=>String(x??"").trim().toLowerCase());if(need.every(n=>h.includes(n)))return{s,i,h}}return null};
+  const box=find("date","opponent","score");if(!box)throw new Error("Couldn't find the team box score (a sheet with Date, Opponent and Score columns).");
+  const col=(f,n)=>f.h.indexOf(n);
+  const now=new Date(),y0=now.getMonth()>=7?now.getFullYear():now.getFullYear()-1;
+  const games=[];
+  box.s.rows.slice(box.i+1).forEach((r,ix)=>{
+    const ds=r[col(box,"date")],sc=String(r[col(box,"score")]??"").match(/^\s*(\d+)\s*[:\-–]\s*(\d+)\s*$/);if(!ds||!sc)return;
+    let d,m,y;if(typeof ds==="number"){const dt=new Date(Math.round((ds-25569)*86400000));d=dt.getUTCDate();m=dt.getUTCMonth()+1;y=dt.getUTCFullYear()}
+    else{const p=String(ds).match(/^(\d{1,2})[\/.\-](\d{1,2})(?:[\/.\-](\d{2,4}))?$/);if(!p)return;d=+p[1];m=+p[2];y=p[3]?(+p[3]<100?2000+ +p[3]:+p[3]):(m>=8?y0:y0+1)}
+    const fo=cellN(r[col(box,"faceoffs")]),fow=cellN(r[col(box,"faceoffs won")]),pt=col(box,"penalty time");
+    games.push({row:ix,date:`${y}-${String(m).padStart(2,"0")}-${String(d).padStart(2,"0")}`,raw:String(r[col(box,"opponent")]||""),opp:sheetTeam(r[col(box,"opponent")]),
+      k:+sc[1],o:+sc[2],sh:col(box,"shots on goal")>=0?cellN(r[col(box,"shots on goal")]):null,pim:pt>=0?Math.round(mmss(r[pt])/60):null,fow:col(box,"faceoffs won")>=0?fow:null,fol:col(box,"faceoffs")>=0?Math.max(0,fo-fow):null});
+  });
+  const pl=find("shirt number","player","goals","assists"),players=[];
+  if(pl)for(const r of pl.s.rows.slice(pl.i+1)){const n=cellN(r[col(pl,"shirt number")]),name=String(r[col(pl,"player")]??"").trim();if(!n&&!name)continue;
+    const fo=cellN(r[col(pl,"faceoffs")]),fow=cellN(r[col(pl,"faceoffs won")]);
+    players.push({n,name,GP:cellN(r[col(pl,"games played")]),G:cellN(r[col(pl,"goals")]),A:cellN(r[col(pl,"assists")]),PM:cellN(r[col(pl,"+/-")]),PIM:Math.round(mmss(r[col(pl,"penalty time")])/60),FOW:fow,FOL:Math.max(0,fo-fow)})}
+  const gl=find("shirt number","player","goals against"),goalies=[];
+  if(gl)for(const r of gl.s.rows.slice(gl.i+1)){const n=cellN(r[col(gl,"shirt number")]),name=String(r[col(gl,"player")]??"").trim();if(!n||!name)continue;
+    const sum=w=>gl.h.reduce((a,h,i)=>h.startsWith(w)?a+cellN(r[i]):a,0);
+    goalies.push({n,name,GP:cellN(r[col(gl,"games played")]),w:sum("won"),l:sum("lost"),t:sum("tie"),sa:cellN(r[col(gl,"shots on goal")]),ga:cellN(r[col(gl,"goals against")]),sec:mmss(r[col(gl,"time on ice")])})}
+  if(!games.length)throw new Error("No games found in the box score sheet.");
+  games.sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:a.row-b.row);
+  return{games,players,goalies};
+}
+// Player/goalie totals from the sheet, matched to roster names, minus the games the app already has.
+function sheetTotals(P,appGames){
+  const ros=teamRoster(),fix=(p,g)=>{const r=ros.find(x=>x.n===p.n&&!!x.g===g&&sameName(x.name,p.name));return r?r.name:p.name};
+  const merge=(list,keys,g)=>{const out=[];for(const p of list){const name=fix(p,g),x=out.find(o=>o.n===p.n&&sameName(o.name,name));if(x){for(const k of keys)x[k]+=p[k]}else out.push({...p,name})}return out};
+  const PK=["GP","G","A","PM","PIM","FOW","FOL"],GK=["GP","w","l","t","sa","ga","sec"];
+  const players=merge(P.players,PK,false),goalies=merge(P.goalies,GK,true).map(q=>({...q,eq:q.sec/2520}));
+  let osa=goalies.reduce((a,q)=>a+q.sa,0),oga=goalies.reduce((a,q)=>a+q.ga,0);
+  for(const g of appGames){const s=gameSummary(g);
+    for(const p of s.players||[]){const x=players.find(o=>o.n===n0(p.n)&&sameName(o.name,p.name));if(x){x.GP--;for(const k of["G","A","PM","PIM","FOW","FOL"])x[k]-=n0(p[k])}}
+    const gl=(s.goalies||[]).filter(q=>n0(q.sec)>0||n0(q.sa)>0),dec=gl.slice().sort((a,b)=>n0(b.sec)-n0(a.sec))[0];
+    for(const q of gl){const x=goalies.find(o=>o.n===n0(q.n)&&sameName(o.name,q.name));osa-=n0(q.sa);oga-=n0(q.ga);if(!x)continue;
+      x.GP--;x.sa-=n0(q.sa);x.ga-=n0(q.ga);x.sec-=n0(q.sec);x.eq-=n0(q.sec)/(n0(s.regSec)||2520);
+      if(q===dec){const r=n0(s.k)>n0(s.o)?"w":n0(s.k)<n0(s.o)?"l":"t";x[r]--}}
+  }
+  const clamp=o=>{for(const k in o)if(typeof o[k]==="number"&&k!=="PM"&&k!=="n")o[k]=Math.max(0,o[k]);return o};
+  return{players:players.map(clamp),goalies:goalies.map(clamp),osa:Math.max(0,osa),oga:Math.max(0,oga)};
+}
+function sheetImportStart(){
+  sheet({title:"Import past games",stripe:"var(--navy)",okLabel:"Close",single:true,
+    body:`<p class="hint">Add the games played before the team started using the app, from the season stats spreadsheet (.xlsx). You'll see the list and choose before anything is saved.</p>
+      <label class="pick" for="xlsxIn"><span class="pk-prev">＋</span><span><b>Choose the spreadsheet</b><small id="xlsxName">Excel file (.xlsx)</small></span><input type="file" id="xlsxIn" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label>
+      <p class="err-msg" id="xlsxErr"></p>
+      <button class="btn btn-ghost" id="xlsxUndo" style="color:var(--red-deep)" hidden>Remove games imported from a spreadsheet</button>`,
+    mount:(r,close)=>{
+      const err=t=>{r.querySelector("#xlsxErr").textContent=t};
+      TDB.getColl(tpath("games")).then(list=>{const n=list.filter(g=>g.data&&g.data.src==="sheet").length;if(n){const b=r.querySelector("#xlsxUndo");b.hidden=false;b.onclick=()=>{close();sheetImportRemove(list)}}}).catch(()=>{});
+      r.querySelector("#xlsxIn").onchange=async e=>{const f=e.target.files[0];if(!f)return;r.querySelector("#xlsxName").textContent="Reading "+f.name+"…";err("");
+        try{const P=parseSeasonSheet(await readXlsx(f));const list=await TDB.getColl(tpath("games"));close();sheetImportReview(P,list.map(x=>x.data).filter(Boolean))}
+        catch(x){r.querySelector("#xlsxName").textContent="Excel file (.xlsx)";err(x.message||"Couldn't read that file.")}};
+    },onOk:()=>{}});
+}
+function sheetImportReview(P,all){
+  const app=all.filter(g=>g.src!=="sheet"&&g.kind!=="totals"&&(g.state||g.summary)),last=P.games[P.games.length-1].date;
+  const firstApp=app.length?ymd(Math.min(...app.map(g=>g.start))):null;
+  const used=new Set();
+  const rows=P.games.map(g=>{
+    const m=app.find(a=>!used.has(a.id)&&ymd(a.start)===g.date&&sameTeam(a.opp,g.opp));if(m)used.add(m.id);
+    const sameDay=app.some(a=>ymd(a.start)===g.date),after=firstApp&&g.date>=firstApp;
+    return{...g,match:m||null,on:!m&&!after&&!sameDay,note:m?"Already tracked in the app":sameDay?"The app has a game this day":after?"After the app started":""};
+  });
+  const sub=app.filter(a=>ymd(a.start)<=last);
+  const known=new Set(Object.keys(LOGOS));
+  const fd=s=>new Date(s+"T12:00").toLocaleDateString(undefined,{month:"short",day:"numeric"});
+  sheet({title:"Import past games",stripe:"var(--navy)",okLabel:"Import games",
+    body:`<p class="hint">${P.games.length} games in the spreadsheet (${fd(P.games[0].date)} – ${fd(last)}). Games the app already has are left alone. Tick the games to add.</p>
+      <div class="hlist" style="flex:none">${rows.map((g,i)=>`<label class="hrow" style="grid-template-columns:28px 1fr auto;${g.match?"opacity:.55":""}"><input type="checkbox" data-i="${i}" ${g.on?"checked":""} ${g.match?"disabled":""} style="width:22px;height:22px">
+        <span class="hmid"><b>${esc(g.opp)}</b><small>${fd(g.date)}${known.has(g.opp)?"":" · New team"}${g.note?" · "+esc(g.note):""}</small></span>
+        <span class="hres ${g.k>g.o?"win":g.k<g.o?"loss":""}"><i>${g.k>g.o?"W":g.k<g.o?"L":"T"}</i>${g.k}–${g.o}</span></label>`).join("")}</div>
+      <p class="hint" style="font-size:13px">Each game gets its score, Rangers shots, penalty minutes and faceoffs. The spreadsheet has no per-game player stats, opponent shots or power plays.</p>
+      ${P.players.length||P.goalies.length?`<label class="row" style="gap:8px;font-weight:600"><input type="checkbox" id="sTot" checked style="width:20px;height:20px"> Add player and goalie season totals</label>
+      <p class="hint" style="font-size:13px">${P.players.length} players and ${P.goalies.length} goalies. The spreadsheet runs to ${fd(last)}, so the ${sub.length} game${sub.length===1?"":"s"} the app tracked up to then ${sub.length===1?"is":"are"} subtracted and nothing counts twice. Includes goals, assists, +/-, PIM and faceoffs (no PP, SH or game-winning goals).</p>`:""}
+      ${[...new Set(rows.map(g=>g.opp))].some(n=>!known.has(n))?`<p class="hint" style="font-size:13px">Teams marked New team have no logo yet. They're added to Saved opponent teams, where you can add a logo.</p>`:""}
+      <p class="err-msg" id="siErr"></p>`,
+    mount:r=>{r.querySelectorAll("input[data-i]").forEach(c=>c.onchange=()=>{rows[+c.dataset.i].on=c.checked;r.querySelector("[data-ok]").textContent=`Import ${rows.filter(g=>g.on).length} games`});
+      r.querySelector("[data-ok]").textContent=`Import ${rows.filter(g=>g.on).length} games`},
+    onOk:r=>{
+      const pick=rows.filter(g=>g.on),tot=r.querySelector("#sTot");const withTot=!!(tot&&tot.checked);
+      if(!pick.length&&!withTot){r.querySelector("#siErr").textContent="Tick at least one game.";return false}
+      const okb=r.querySelector("[data-ok]");okb.disabled=true;okb.textContent="Importing…";
+      (async()=>{
+        try{
+          const now=Date.now(),seen={},ops=[];
+          for(const g of pick){const [y,m,d]=g.date.split("-").map(Number),slug=oppId(g.opp);seen[g.date+slug]=(seen[g.date+slug]||0)+1;
+            const id=`sheet-${g.date}-${slug}${seen[g.date+slug]>1?"-"+seen[g.date+slug]:""}`;
+            ops.push({op:"set",path:tpath("games",id),data:{id,kind:"upload",src:"sheet",start:new Date(y,m-1,d,12,0).getTime(),timeKnown:false,savedAt:now,opp:g.opp,k:g.k,o:g.o,ot:false,lens:[12,15,15],photos:{},
+              summary:{regSec:2520,K:{sh:g.sh,pim:g.pim,ppg:null,ppo:null,fo:g.fow,shg:null},O:{sh:null,pim:null,ppg:null,ppo:null,fo:g.fol,shg:null},players:[],goalies:[]},
+              trackerUid:ME,trackedBy:"From the season spreadsheet",sheetName:g.raw}})}
+          if(withTot){const T=sheetTotals(P,sub);
+            ops.push({op:"set",path:tpath("games","sheet-totals"),data:{id:"sheet-totals",kind:"totals",src:"sheet",start:new Date(P.games[0].date+"T00:00").getTime()-1,savedAt:now,trackerUid:ME,trackedBy:"From the season spreadsheet",
+              totals:{through:last,games:pick.length,subtracted:sub.map(a=>a.id),...T}}})}
+          for(let i=0;i<ops.length;i+=200)await TDB.batch(ops.slice(i,i+200));
+          // teams without a logo: save them so a logo can be added later
+          const have=new Set(CUSTOM_OPPS.map(o=>o.name.toLowerCase())),newT=[...new Set(pick.map(g=>g.opp))].filter(n=>!(n in BUILTIN_LOGOS)&&!have.has(n.toLowerCase()));
+          for(const n of newT){try{await TDB.set(tpath("opponents",oppId(n)),{name:n,logo:null,addedBy:TEAM.name,at:now})}catch(e){}}
+          SUMCACHE.clear();r.remove();
+          sheet({title:"Games imported",stripe:"var(--good)",okLabel:"Done",single:true,body:`<p class="hint">Added ${pick.length} game${pick.length===1?"":"s"}${withTot?" and the player and goalie season totals":""}. They're in Saved games and Season stats.</p>${newT.length?`<p class="hint">${newT.length} team${newT.length===1?"":"s"} without a logo: ${esc(newT.join(", "))}. Add logos in Settings, then Saved opponent teams.</p>`:""}`,onOk:()=>{}});
+        }catch(e){okb.disabled=false;okb.textContent="Import games";r.querySelector("#siErr").textContent=e.code==="permission_denied"?"Only admins can import games.":"Import stopped: "+e.message+". Try again; it won't add games twice."}
+      })();
+      return false;
+    }});
+}
+function sheetImportRemove(list){
+  const ids=list.filter(g=>g.data&&g.data.src==="sheet").map(g=>g.id);
+  confirmSheet("Remove imported games?",`The ${ids.filter(i=>i!=="sheet-totals").length} games and the player totals imported from the spreadsheet will be removed. Games tracked in the app aren't touched.`,"Remove them",async()=>{
+    try{for(let i=0;i<ids.length;i+=200)await TDB.batch(ids.slice(i,i+200).map(id=>({op:"del",path:tpath("games",id)})));ids.forEach(id=>GONE.add(id));SUMCACHE.clear();toast("Imported games removed")}
+    catch(e){toast(e.code==="permission_denied"?"Only admins can remove games.":"Couldn't remove them: "+e.message)}
+  });
 }
 
 /* ---------- screens ---------- */
@@ -1493,9 +1680,9 @@ document.addEventListener("visibilitychange",()=>{if(document.visibilityState===
 function curGoalie(){let g=S.goalie;for(const e of S.events)if(e.k==="gch")g=e.g;return g}
 function describe(e){
   const team=e.s==="K"?"Rangers":S.opp;
-  if(e.k==="shot")return`Shot · ${team}`;
+  if(e.k==="shot")return e.ps?`Penalty shot saved · ${team}`:`Shot · ${team}`;
   if(e.k==="fo")return`Faceoff win · ${team}${e.pl?` · #${e.pl.n} ${e.s==="K"?"won":"lost"}`:""}`;
-  if(e.k==="goal")return`Goal · ${team}${e.sc?" · #"+e.sc.n+" "+ini(e.sc.name):""}${e.type!=="EV"?" ("+e.type+")":""}`;
+  if(e.k==="goal")return`Goal · ${team}${e.sc?" · #"+e.sc.n+" "+ini(e.sc.name):""}${e.type==="PS"?" (penalty shot)":e.type!=="EV"?" ("+e.type+")":""}`;
   if(e.k==="pen")return`Penalty · ${e.s==="K"?team:penWho(e)}${e.pl?" · #"+e.pl.n+" "+ini(e.pl.name):""} · ${penText(e)}`;
   if(e.k==="gch")return`Goalie change · #${e.g.n} ${e.g.name}`;
   if(e.k==="end")return e.final?"End of game":`End of ${PER(e.p)} period`;
@@ -1546,7 +1733,7 @@ function push(e){S.events.push(e);render()}
 function undo(){
   const e=S.events.pop();if(!e)return;buzz();
   const l=S.events[S.events.length-1];let both=false;if(e.cid&&l&&l.cid===e.cid){S.events.pop();both=true}
-  render();toast("Undid: "+(both?"coincidental penalties":describe(e)));
+  render();toast("Undid: "+(both?(e.ps?"penalty shot":"coincidental penalties"):describe(e)));
 }
 
 
@@ -1555,10 +1742,10 @@ const pkey=p=>p.n+"|"+p.name;
 const pobj=p=>p?{n:p.n,name:p.name}:null;
 const skaters=()=>[...S.roster].filter(p=>!p.g).sort((a,b)=>a.n-b.n);
 function iceHTML(){
-  return`<div class="lbl">Rangers on the ice <em id="iceSel"></em></div>
+  return`<div class="psw" id="iceW"><div class="lbl">Rangers on the ice <em id="iceSel"></em></div>
   <p class="hint" style="font-size:13px;margin-top:-8px">Tap the skaters who were on the ice. Used for +/-.</p>
   <div class="chips" id="icec">${skaters().map(p=>`<button class="chip" data-ice="${p.n}|${esc(p.name)}"><b>${p.n}</b><span>${ini(p.name)}</span></button>`).join("")}<button class="chip wide" id="icens">Not sure</button></div>
-  <p class="err-msg" id="iceErr"></p>`;
+  <p class="err-msg" id="iceErr"></p></div>`;
 }
 function bindIce(r,locked=()=>[],init){
   const st={sel:new Set(Array.isArray(init)?init.map(pkey):[]),ns:init===null};
@@ -1626,7 +1813,7 @@ function goalsListSheet(){
   sheet({title:"Goals this game",stripe:"var(--red)",okLabel:"Done",single:true,
     body:goals.length?`<p class="hint">Tap a goal to change it or delete it.</p><div class="hlist">${goals.map((e,i)=>`<button class="hrow egl" data-i="${i}" style="grid-template-columns:56px 1fr auto">
         <span class="when" style="font-family:var(--f-display);font-weight:700;line-height:1.1"><b style="display:block;font-size:18px">${PER(e.p)}</b>${fmtT(e.t)}</span>
-        <span class="hmid"><b>${e.s==="K"?`#${e.sc.n} ${esc(e.sc.name)}`:esc(S.opp)}</b><small>${e.s==="K"?(e.a1?"Assists: "+[e.a1,e.a2].filter(Boolean).map(a=>"#"+a.n).join(", "):"Unassisted"):"Opponent goal"}${e.type!=="EV"?" · "+e.type:""}${Array.isArray(e.ice)?" · "+e.ice.length+" on ice":e.ice===null?" · on-ice not sure":""}</small></span>
+        <span class="hmid"><b>${e.s==="K"?`#${e.sc.n} ${esc(e.sc.name)}`:esc(S.opp)}</b><small>${e.s==="K"?(e.a1?"Assists: "+[e.a1,e.a2].filter(Boolean).map(a=>"#"+a.n).join(", "):e.type==="PS"?"Penalty shot":"Unassisted"):"Opponent goal"}${e.type==="PS"?" · Penalty shot":e.type!=="EV"?" · "+e.type:""}${e.type==="PS"?"":Array.isArray(e.ice)?" · "+e.ice.length+" on ice":e.ice===null?" · on-ice not sure":""}</small></span>
         <span class="tag">Edit</span></button>`).join("")}</div>`:`<p class="empty">No goals yet.</p>`,
     mount:(r,close)=>{r.querySelectorAll(".egl").forEach(b=>b.onclick=()=>{const e=goals[+b.dataset.i];close();editGoal(e)})},
     onOk:()=>{}});
@@ -1664,7 +1851,7 @@ function boxCounter(){
   for(const e of S.events){
     if(EDIT&&e===EDIT.e)continue;
     if(e.k==="pen"&&e.pp&&e.t!=null){const st=elapsed(e.p,e.t);act.push({s:e.s,start:st,end:st+(e.pim===12?2:e.pim)*60,minor:e.pim===2||e.pim===12})}
-    if(e.k==="goal"&&e.t!=null){
+    if(e.k==="goal"&&e.t!=null&&e.type!=="PS"){
       const g=elapsed(e.p,e.t),other=e.s==="K"?"O":"K",on=a=>a.start<=g&&g<a.end;
       const n=s=>act.filter(a=>a.s===s&&on(a)).length;
       if(n(other)>n(e.s)){const m=act.filter(a=>a.s===other&&a.minor&&on(a)).sort((a,b)=>a.start-b.start)[0];if(m)m.end=g}
@@ -1679,8 +1866,8 @@ function suggestType(side,sec){
   if(mine>theirs)return{type:"SH",note:`Set to shorthanded: ${nm(side)} had ${mine} in the box. Tap another type if that's wrong.`};
   return{type:"EV",note:mine?"Both teams had players in the box, so this is set to even strength.":""};
 }
-function autoType(r,side,setType){
-  let touched=false;
+function autoType(r,side,setType,lock){
+  let touched=!!lock;
   bindSeg(r,"tseg",b=>{setType(b.dataset.t);touched=true;r.querySelector("#tnote").textContent=""});
   bindTime(r,"tr",sec=>{if(touched)return;const g=suggestType(side,sec);setType(g.type);
     r.querySelectorAll("#tseg button").forEach(x=>x.classList.toggle("on",x.dataset.t===g.type));r.querySelector("#tnote").textContent=g.note});
@@ -1700,10 +1887,11 @@ function chipsHTML(attr,exclude){
 const findP=v=>{const[n,name]=v.split("|");return S.roster.find(p=>p.n==n&&p.name===name)};
 const PENS=[["2 min",2,true],["4 min",4,true],["5 min",5,true],["10 min",10,false],["2+10",12,true]];
 const INFS=["Tripping","Hooking","Slashing","Holding","Interference","Roughing","Cross-checking","Body checking","Head contact","High sticking","Checking from behind","Boarding","Elbowing","Kneeing","Spearing","Too many players","Delay of game","Unsportsmanlike conduct","Fighting","Misconduct"];
-function penSegHTML(id="pseg",infId="inf",sel=0,infVal="",dl=true){return`<div class="lbl">Penalty length</div><div class="seg" id="${id}">${PENS.map((x,i)=>`<button data-i="${i}" class="${i===sel?"on":""}">${x[0]}</button>`).join("")}</div>
+function penSegHTML(id="pseg",infId="inf",sel=0,infVal="",dl=true){return`<div class="lbl" id="${id}L">Penalty length</div><div class="seg" id="${id}">${PENS.map((x,i)=>`<button data-i="${i}" class="${i===sel?"on":""}">${x[0]}</button>`).join("")}</div>
   <div class="field"><label for="${infId}">Penalty for (optional)</label><input id="${infId}" placeholder="e.g. Tripping" autocomplete="off" autocapitalize="sentences" list="infl" maxlength="40" value="${esc(infVal||"")}"></div>${dl?`<datalist id="infl">${INFS.map(v=>`<option value="${v}">`).join("")}</datalist>`:""}`}
 const infOf=(r,id="inf")=>r.querySelector("#"+id).value.trim();
-const penText=e=>e.label+(e.inf?" · "+e.inf:"")+(e.coin?" (coincidental)":"");
+const PSR={G:"scored",S:"saved",M:"missed the net"};
+const penText=e=>e.ps?"Penalty shot"+(e.inf?" · "+e.inf:"")+(e.res?" · "+(e.shooter?`#${e.shooter.n} ${e.shooter.name} `:"")+PSR[e.res]:""):e.label+(e.inf?" · "+e.inf:"")+(e.coin?" (coincidental)":"");
 const penWho=e=>e.s==="K"?(e.pl?`#${e.pl.n} ${e.pl.name}`:"Rangers"):S.opp+(e.no!=null?" #"+e.no:"");
 const penIdxOf=e=>{const i=PENS.findIndex(x=>x[0]===e.label);return i<0?0:i};
 function bindSeg(root,id,cb){root.querySelector("#"+id).onclick=e=>{const b=e.target.closest("button");if(!b)return;root.querySelectorAll("#"+id+" button").forEach(x=>x.classList.toggle("on",x===b));cb(b)}}
@@ -1711,24 +1899,36 @@ function bindSeg(root,id,cb){root.querySelector("#"+id).onclick=e=>{const b=e.ta
 function insertAtPeriod(evs,p){const i=S.events.findIndex(e=>e.k==="end"&&e.p===p);if(i<0)S.events.push(...evs);else S.events.splice(i,0,...evs)}
 function afterEdit(msg){EDIT=null;render();toast(msg);if(VIEW==="gedit"){if(typeof GEDIT!=="undefined"&&GEDIT)GEDIT.dirty=true}else if(S.phase==="final")saveGame()}
 function commitPen(evs,msg){
-  if(EDIT){const p=EDIT.e.p,ne=evs.map(e=>({...e,p}));if(EDIT.isNew)insertAtPeriod(ne,p);else{const i=S.events.indexOf(EDIT.e);if(i>=0)S.events.splice(i,1,...ne)}afterEdit(EDIT.isNew?"Penalty added":"Penalty updated");return}
+  if(EDIT){const p=EDIT.e.p,ne=evs.map(e=>({...e,p}));if(EDIT.isNew)insertAtPeriod(ne,p);else{const old=EDIT.e;if(old.ps&&old.cid)S.events=S.events.filter(x=>x===old||x.cid!==old.cid);const i=S.events.indexOf(old);if(i>=0)S.events.splice(i,1,...ne)}afterEdit(EDIT.isNew?"Penalty added":"Penalty updated");return}
   S.events.push(...evs);render();toast(msg);
 }
 function penEditFoot(r,e){
   const b=document.createElement("button");b.className="btn btn-ghost";b.style.cssText="color:var(--red-deep);margin-top:4px";b.textContent="Delete this penalty";
   r.querySelector(".sh-body").appendChild(b);
   b.onclick=()=>{r.remove();EDIT=null;
-    confirmSheet("Delete this penalty?",`${penWho(e)}'s penalty at ${fmtT(e.t)} of the ${PER(e.p)} will be removed.`,"Delete penalty",()=>{
+    confirmSheet("Delete this penalty?",`${penWho(e)}'s penalty at ${fmtT(e.t)} of the ${PER(e.p)} will be removed.${e.ps?" The penalty shot's goal or shot is removed too.":""}`,"Delete penalty",()=>{
+      if(e.ps&&e.cid)S.events=S.events.filter(x=>x===e||x.cid!==e.cid);
       const i=S.events.indexOf(e);if(i>=0)S.events.splice(i,1);afterEdit("Penalty deleted")})};
 }
+/* Penalty shots: no penalty minutes and no power play. The other team shoots; a goal counts (no assists, no +/-), a save counts as a shot. */
+const PSRES=[["G","Scored"],["S","Saved"],["M","Missed the net"]];
+function psResHTML(sel){return`<div class="lbl">Penalty shot result</div><div class="seg" id="psres">${PSRES.map(([k,l])=>`<button data-r="${k}" class="${k===sel?"on":""}">${l}</button>`).join("")}</div>`}
+function psEvents(pen,res,shooter){
+  const cid=pen.cid||newId(),sh=pen.s==="K"?"O":"K",p=pen.p,t=pen.t;
+  const out=[{...pen,pim:0,pp:false,label:"Penalty shot",ps:true,res,cid,...(sh==="K"?{shooter:pobj(shooter)}:{})}];
+  if(res==="G")out.push(sh==="K"?{k:"goal",s:"K",p,t,type:"PS",sc:pobj(shooter),a1:null,a2:null,ice:[],ps:true,cid}:{k:"goal",s:"O",p,t,type:"PS",ice:[],ps:true,cid});
+  if(res==="S")out.push({k:"shot",s:sh,p,ps:true,cid});
+  return out;
+}
+const psMsg=(who,res)=>`Penalty shot · ${who} ${PSR[res]}`;
 function markChip(r,sel,obj){if(!obj)return;r.querySelectorAll(sel).forEach(x=>{const v=x.dataset.pl;if(v===obj.n+"|"+obj.name)x.classList.add("on")})}
 
 function penSheetK(){
   const ed=EDIT&&EDIT.e&&!EDIT.isNew?EDIT.e:null;
-  let mode="single",pl=ed&&ed.pl?(findP(ed.pl.n+"|"+ed.pl.name)||ed.pl):null,pi=ed?penIdxOf(ed):0,pi2=0;
-  sheet({title:ed?"Edit Rangers penalty":"Rangers penalty",stripe:"var(--amber)",okLabel:ed?"Save changes":"Add penalty",onClose:()=>{EDIT=null},
+  let mode=ed&&ed.ps?"ps":"single",pl=ed&&ed.pl?(findP(ed.pl.n+"|"+ed.pl.name)||ed.pl):null,pi=ed&&!ed.ps?penIdxOf(ed):0,pi2=0,res=ed&&ed.ps?ed.res:null;
+  sheet({title:ed?(ed.ps?"Edit penalty shot":"Edit Rangers penalty"):"Rangers penalty",stripe:"var(--amber)",okLabel:ed?"Save changes":"Add penalty",onClose:()=>{EDIT=null},
     body:`${timeField()}
-      ${ed?"":`<div class="seg" id="pmode"><button data-m="single" class="on">Rangers only</button><button data-m="coin">Coincidental</button></div>`}
+      ${ed?"":`<div class="seg" id="pmode"><button data-m="single" class="on">Rangers only</button><button data-m="coin">Coincidental</button><button data-m="ps">Penalty shot</button></div>`}
       <div class="lbl">Who took the penalty? <em id="plSel">${pl?esc("#"+pl.n+" "+pl.name):""}</em></div><div class="chips" id="plc">${chipsHTML("pl")}</div>${penSegHTML("pseg","inf",pi,ed?ed.inf:"")}
       <div id="coinO" hidden>
         <div class="lbl coinh">${esc(S.opp)} penalty</div>
@@ -1736,12 +1936,16 @@ function penSheetK(){
         ${penSegHTML("pseg2","inf2",0,"",false)}
         <p class="hint" style="font-size:13px">Coincidental penalties don't create a power play.</p>
       </div>
+      <div class="psw" id="psO" hidden>${psResHTML(res)}<p class="hint" style="font-size:13px">${esc(S.opp)} gets a penalty shot. No penalty minutes and no power play. A save counts as a shot on goal.</p></div>
       <p class="err-msg" id="pErr"></p>`,
     mount:r=>{
       markChip(r,"#plc .chip",pl);
+      const setMode=m=>{mode=m;const c=m==="coin",ps=m==="ps";r.querySelector("#coinO").hidden=!c;r.querySelector("#psO").hidden=!ps;r.querySelector("#psegL").hidden=ps;r.querySelector("#pseg").hidden=ps;
+        if(!ed)r.querySelector(".sh-head h3").textContent=c?"Coincidental penalties":ps?`Penalty shot for ${S.opp}`:"Rangers penalty"};
+      setMode(mode);bindSeg(r,"psres",b=>{res=b.dataset.r;r.querySelector("#pErr").textContent=""});
       r.querySelector("#plc").onclick=e=>{const b=e.target.closest(".chip");if(!b)return;r.querySelectorAll("#plc .chip").forEach(x=>x.classList.toggle("on",x===b));pl=findP(b.dataset.pl);r.querySelector("#plSel").textContent="#"+pl.n+" "+pl.name};
       bindSeg(r,"pseg",b=>pi=+b.dataset.i);bindSeg(r,"pseg2",b=>pi2=+b.dataset.i);bindTime(r);
-      if(!ed)bindSeg(r,"pmode",b=>{mode=b.dataset.m;const c=mode==="coin";r.querySelector("#coinO").hidden=!c;r.querySelector(".sh-head h3").textContent=c?"Coincidental penalties":"Rangers penalty"});
+      if(!ed)bindSeg(r,"pmode",b=>setMode(b.dataset.m));
       if(ed){if(ed.t!=null)r.querySelector("#tr").value=fmtT(ed.t);penEditFoot(r,ed)}
     },
     onOk:r=>{
@@ -1751,6 +1955,11 @@ function penSheetK(){
       if(nv&&no===null){err("Use numbers only for the player number, or leave it blank.");return false}
       const t=readTime(r);if(t===undefined)return false;
       const P=PENS[pi],inf=infOf(r);
+      if(mode==="ps"){
+        if(!res){err("Pick the result of the penalty shot.");r.querySelector("#psres").scrollIntoView({block:"nearest"});return false}
+        commitPen(psEvents({k:"pen",s:"K",p:ctxP(),t,pl:{n:pl.n,name:pl.name},inf,...(ed&&ed.cid?{cid:ed.cid}:{})},res,null),psMsg(S.opp,res));
+        return;
+      }
       if(coin){
         const P2=PENS[pi2],inf2=infOf(r,"inf2"),cid=newId(),p=ctxP();
         commitPen([{k:"pen",s:"K",p,t,pl:{n:pl.n,name:pl.name},pim:P[1],pp:false,label:P[0],inf,coin:true,cid},{k:"pen",s:"O",p,t,pim:P2[1],pp:false,label:P2[0],inf:inf2,no,coin:true,cid}],
@@ -1763,13 +1972,13 @@ function penSheetK(){
 }
 function penSheetO(){
   const ed=EDIT&&EDIT.e&&!EDIT.isNew?EDIT.e:null;
-  let mode="single",pi=ed?penIdxOf(ed):0,pi2=0,pl=null;
+  let mode=ed&&ed.ps?"ps":"single",pi=ed&&!ed.ps?penIdxOf(ed):0,pi2=0,pl=null,res=ed&&ed.ps?ed.res:null,shp=ed&&ed.shooter?(findP(pkey(ed.shooter))||ed.shooter):null;
   const numField=(v)=>`<div class="field"><label for="pno">${esc(S.opp)} player number (optional)</label><input id="pno" inputmode="numeric" maxlength="2" autocomplete="off" placeholder="Leave blank if you don't know" value="${v!=null?v:""}"></div>`;
-  sheet({title:ed?`Edit ${S.opp} penalty`:`${S.opp} penalty`,stripe:"var(--amber)",okLabel:ed?"Save changes":"Add penalty",onClose:()=>{EDIT=null},
+  sheet({title:ed?(ed.ps?"Edit penalty shot":`Edit ${S.opp} penalty`):`${S.opp} penalty`,stripe:"var(--amber)",okLabel:ed?"Save changes":"Add penalty",onClose:()=>{EDIT=null},
     body:`${timeField()}
-      ${ed?"":`<div class="seg" id="pmode"><button data-m="single" class="on">${esc(S.opp)} only</button><button data-m="coin">Coincidental</button></div>`}
+      ${ed?"":`<div class="seg" id="pmode"><button data-m="single" class="on">${esc(S.opp)} only</button><button data-m="coin">Coincidental</button><button data-m="ps">Penalty shot</button></div>`}
       <div class="lbl coinh" ${ed&&ed.coin?"":"hidden"}>${esc(S.opp)} penalty</div>
-      <div id="pnoWrap" ${ed&&ed.coin?"":"hidden"}>${numField(ed?ed.no:null)}</div>
+      <div id="pnoWrap" ${ed&&(ed.coin||ed.ps)?"":"hidden"}>${numField(ed?ed.no:null)}</div>
       ${penSegHTML("pseg","inf",pi,ed?ed.inf:"")}
       <div id="coinK" hidden>
         <div class="lbl coinh">Rangers penalty <em id="plSel"></em></div>
@@ -1777,10 +1986,23 @@ function penSheetO(){
         ${penSegHTML("pseg2","inf2",0,"",false)}
         <p class="hint" style="font-size:13px">Coincidental penalties don't create a power play.</p>
       </div>
+      <div class="psw" id="psK" hidden>
+        <div class="lbl">Rangers shooter <em id="shSel">${shp?esc("#"+shp.n+" "+shp.name):""}</em></div>
+        <div class="chips" id="shc">${chipsHTML("sh",p=>p.g)}</div>
+        ${psResHTML(res)}
+        <p class="hint" style="font-size:13px">No penalty minutes and no power play. A save counts as a shot on goal.</p>
+      </div>
       <p class="err-msg" id="pErr"></p>`,
     mount:r=>{
       bindSeg(r,"pseg",b=>pi=+b.dataset.i);bindSeg(r,"pseg2",b=>pi2=+b.dataset.i);bindTime(r);
-      if(!ed)bindSeg(r,"pmode",b=>{mode=b.dataset.m;const c=mode==="coin";r.querySelector("#coinK").hidden=!c;r.querySelector("#pnoWrap").hidden=!c;r.querySelectorAll(".coinh").forEach(x=>x.hidden=!c);r.querySelector(".sh-head h3").textContent=c?"Coincidental penalties":`${S.opp} penalty`});
+      const setMode=m=>{mode=m;const c=m==="coin",ps=m==="ps";r.querySelector("#coinK").hidden=!c;r.querySelector("#psK").hidden=!ps;r.querySelector("#pnoWrap").hidden=!(c||ps);r.querySelectorAll(".coinh").forEach(x=>x.hidden=!c);
+        r.querySelector("#psegL").hidden=ps;r.querySelector("#pseg").hidden=ps;
+        if(!ed)r.querySelector(".sh-head h3").textContent=c?"Coincidental penalties":ps?"Rangers penalty shot":`${S.opp} penalty`};
+      setMode(mode);
+      if(!ed)bindSeg(r,"pmode",b=>setMode(b.dataset.m));
+      bindSeg(r,"psres",b=>{res=b.dataset.r;r.querySelector("#pErr").textContent=""});
+      if(shp)r.querySelectorAll("#shc .chip").forEach(x=>x.classList.toggle("on",x.dataset.sh===pkey(shp)));
+      r.querySelector("#shc").onclick=e=>{const b=e.target.closest(".chip");if(!b||b.disabled)return;r.querySelectorAll("#shc .chip").forEach(x=>x.classList.toggle("on",x===b));shp=findP(b.dataset.sh);r.querySelector("#shSel").textContent="#"+shp.n+" "+shp.name;r.querySelector("#pErr").textContent=""};
       r.querySelector("#plc").onclick=e=>{const b=e.target.closest(".chip");if(!b)return;r.querySelectorAll("#plc .chip").forEach(x=>x.classList.toggle("on",x===b));pl=findP(b.dataset.pl);r.querySelector("#plSel").textContent="#"+pl.n+" "+pl.name;r.querySelector("#pErr").textContent=""};
       if(ed){if(ed.t!=null)r.querySelector("#tr").value=fmtT(ed.t);penEditFoot(r,ed)}
     },
@@ -1791,6 +2013,12 @@ function penSheetO(){
       if(nv&&no===null){err("Use numbers only for the player number, or leave it blank.");return false}
       const t=readTime(r);if(t===undefined)return false;
       const P=PENS[pi],inf=infOf(r);
+      if(mode==="ps"){
+        if(!shp){err("Pick the Rangers player who took the penalty shot.");r.querySelector("#shc").scrollIntoView({block:"nearest"});return false}
+        if(!res){err("Pick the result of the penalty shot.");r.querySelector("#psres").scrollIntoView({block:"nearest"});return false}
+        commitPen(psEvents({k:"pen",s:"O",p:ctxP(),t,inf,no,...(ed&&ed.cid?{cid:ed.cid}:{})},res,shp),psMsg(`#${shp.n} ${shp.name}`,res));
+        return;
+      }
       if(coin){
         const P2=PENS[pi2],inf2=infOf(r,"inf2"),cid=newId(),p=ctxP();
         commitPen([{k:"pen",s:"O",p,t,pim:P[1],pp:false,label:P[0],inf,no,coin:true,cid},{k:"pen",s:"K",p,t,pl:{n:pl.n,name:pl.name},pim:P2[1],pp:false,label:P2[0],inf:inf2,coin:true,cid}],
@@ -1801,7 +2029,7 @@ function penSheetO(){
       commitPen([{k:"pen",s:"O",p:ctxP(),t,pim:P[1],pp:P[2],label:P[0],inf,...keep}],`Penalty · ${S.opp} · ${P[0]}${inf?" · "+inf:""}`);
     }});
 }
-function typeSegHTML(){return`<div class="lbl">Goal type</div><div class="seg" id="tseg"><button data-t="EV" class="on">Even strength</button><button data-t="PP">Power play</button><button data-t="SH">Shorthanded</button></div><p class="hint" id="tnote" style="font-size:13px;margin-top:-6px"></p>`}
+function typeSegHTML(ps){return`<div class="lbl">Goal type</div><div class="seg" id="tseg"><button data-t="EV" class="${ps?"":"on"}">Even strength</button><button data-t="PP">Power play</button><button data-t="SH">Shorthanded</button>${ps?`<button data-t="PS" class="on">Penalty shot</button>`:""}</div><p class="hint" id="tnote" style="font-size:13px;margin-top:-6px"></p>`}
 
 function goalSheetK(){
   const ed=EDIT&&EDIT.e&&!EDIT.isNew?EDIT.e:null;
@@ -1810,7 +2038,7 @@ function goalSheetK(){
     body:`<div class="lbl">Who scored? <em id="scSel"></em></div><div class="chips" id="scc">${chipsHTML("sc")}</div>
       <div class="lbl">Assists (tap up to 2, in order)</div><div class="chips" id="asc">${chipsHTML("as")}<button class="chip wide" id="unas">Unassisted</button></div>
       <div class="sel-line" id="asSel"></div>
-      ${timeField()}${typeSegHTML()}${iceHTML()}`,
+      ${timeField()}${typeSegHTML(ed&&ed.type==="PS")}${iceHTML()}`,
     mount:r=>{
       const was=ed?new Set([ed.sc,ed.a1,ed.a2].filter(Boolean).map(pkey)):new Set();
       ice=bindIce(r,()=>[sc,...as],ed?(Array.isArray(ed.ice)?ed.ice.filter(x=>!was.has(pkey(x))):ed.ice):undefined);
@@ -1831,14 +2059,14 @@ function goalSheetK(){
         const p=findP(b.dataset.as);un=false;
         if(as.includes(p))as=as.filter(x=>x!==p);else if(as.length<2)as.push(p);else{as=[as[0],p]}
         paint()};
-      autoType(r,"K",t=>type=t);
+      autoType(r,"K",t=>{type=t;r.querySelector("#iceW").hidden=t==="PS"},type==="PS");r.querySelector("#iceW").hidden=type==="PS";
       if(ed){fillGoalCommon(r,ed);paint();editFoot(r,ed)}
     },
     onOk:r=>{
       if(!sc){r.querySelector("#scSel").textContent="Pick the scorer";r.querySelector("#scc").scrollIntoView({block:"nearest"});return false}
-      if(!as.length&&!un){r.querySelector("#asSel").innerHTML=`<span class="err-msg">Pick the assists or tap Unassisted.</span>`;return false}
+      if(!as.length&&!un&&type!=="PS"){r.querySelector("#asSel").innerHTML=`<span class="err-msg">Pick the assists or tap Unassisted.</span>`;return false}
       const t=readTime(r);if(t===undefined)return false;
-      const onIce=ice.read(t);if(onIce===undefined)return false;
+      const onIce=type==="PS"?[]:ice.read(t);if(onIce===undefined)return false;
       const s=p=>p?{n:p.n,name:p.name}:null;
       commitGoal({k:"goal",s:"K",p:curPeriod(),t,type,sc:s(sc),a1:s(as[0]),a2:s(as[1]),ice:onIce},`GOAL · #${sc.n} ${sc.name}`);
     }});
@@ -1847,9 +2075,9 @@ function goalSheetO(){
   const ed=EDIT&&EDIT.e&&!EDIT.isNew?EDIT.e:null;
   let type=ed?ed.type:"EV",ice=null;
   sheet({title:(ed?"Edit ":"")+S.opp+" goal",stripe:"var(--opp)",okLabel:ed?"Save changes":"Add goal",onClose:()=>{EDIT=null},
-    body:`${timeField()}${typeSegHTML()}${iceHTML()}`,
-    mount:r=>{autoType(r,"O",t=>type=t);ice=bindIce(r,()=>[],ed?ed.ice:undefined);if(ed){fillGoalCommon(r,ed);editFoot(r,ed)}},
-    onOk:r=>{const t=readTime(r);if(t===undefined)return false;const onIce=ice.read(t);if(onIce===undefined)return false;commitGoal({k:"goal",s:"O",p:curPeriod(),t,type,ice:onIce},`Goal · ${S.opp}`)}});
+    body:`${timeField()}${typeSegHTML(ed&&ed.type==="PS")}${iceHTML()}`,
+    mount:r=>{autoType(r,"O",t=>{type=t;r.querySelector("#iceW").hidden=t==="PS"},type==="PS");r.querySelector("#iceW").hidden=type==="PS";ice=bindIce(r,()=>[],ed?ed.ice:undefined);if(ed){fillGoalCommon(r,ed);editFoot(r,ed)}},
+    onOk:r=>{const t=readTime(r);if(t===undefined)return false;const onIce=type==="PS"?[]:ice.read(t);if(onIce===undefined)return false;commitGoal({k:"goal",s:"O",p:curPeriod(),t,type,ice:onIce},`Goal · ${S.opp}`)}});
 }
 function goalieSheet(){
   const g0=curGoalie();let pick=null;
@@ -1917,7 +2145,7 @@ function viewFinal(){
   const pers=[1,2,3].concat(ot?[4]:[]);
   const goals=goalRows(),pens=S.events.filter(e=>e.k==="pen");
   const gw=gwg();
-  const tag=(t,e)=>(t==="PP"?`<span class="pp">PP</span>`:t==="SH"?`<span class="pp sh">SH</span>`:"")+(e===gw?`<span class="pp gwg">GWG</span>`:"");
+  const tag=(t,e)=>(t==="PP"?`<span class="pp">PP</span>`:t==="SH"?`<span class="pp sh">SH</span>`:t==="PS"?`<span class="pp ps">PS</span>`:"")+(e===gw?`<span class="pp gwg">GWG</span>`:"");
   $("#app").innerHTML=`<section class="screen"><div class="wrap">
     ${brand()}
     <div class="card">
@@ -1946,7 +2174,7 @@ function viewFinal(){
       ${goalies.map(g=>`<tr><td style="text-align:left;font-weight:700">#${g.n} ${esc(shortName(g.name))}</td><td>${g.sa}</td><td>${g.ga}</td><td>${svp(g.sa-g.ga,g.sa)}</td><td>${g.sec?(g.ga*regMin()*60/g.sec).toFixed(2):"—"}</td><td>${fmtT(g.sec)}</td></tr>`).join("")}
       </tbody></table></div>
     <div class="card"><div class="row" style="justify-content:space-between"><h2>Scoring</h2>${VIEW!=="game"&&goals.length&&(isAdmin()||S.trackerUid===ME)?`<button class="minibtn" id="fedit">Edit goals</button>`:""}</div><div class="glist">
-      ${goals.length?goals.map(e=>`<div class="gl ${e.s==="K"?"k":"o"}"><div class="when"><b>${PER(e.p)}</b>${fmtT(e.t)}</div><div class="who">${e.s==="K"?`<b>#${e.sc.n} ${esc(e.sc.name)}</b>${tag(e.type,e)}<div>${e.a1?"Assists: "+[e.a1,e.a2].filter(Boolean).map(a=>"#"+a.n+" "+esc(a.name)).join(", "):"Unassisted"}</div>`:`<b>${esc(S.opp)}</b>${tag(e.type,e)}`}</div></div>`).join(""):'<p class="empty">No goals scored.</p>'}
+      ${goals.length?goals.map(e=>`<div class="gl ${e.s==="K"?"k":"o"}"><div class="when"><b>${PER(e.p)}</b>${fmtT(e.t)}</div><div class="who">${e.s==="K"?`<b>#${e.sc.n} ${esc(e.sc.name)}</b>${tag(e.type,e)}<div>${e.a1?"Assists: "+[e.a1,e.a2].filter(Boolean).map(a=>"#"+a.n+" "+esc(a.name)).join(", "):e.type==="PS"?"Penalty shot":"Unassisted"}</div>`:`<b>${esc(S.opp)}</b>${tag(e.type,e)}${e.type==="PS"?"<div>Penalty shot</div>":""}`}</div></div>`).join(""):'<p class="empty">No goals scored.</p>'}
     </div></div>
     <div class="card"><h2>Penalties</h2><div class="glist">
       ${pens.length?pens.map(e=>`<div class="gl ${e.s==="K"?"k":"o"}"><div class="when"><b>${PER(e.p)}</b>${fmtT(e.t)}</div><div class="who"><b>${esc(penWho(e))}</b><div>${esc(penText(e))}</div></div></div>`).join(""):'<p class="empty">No penalties.</p>'}
@@ -1955,7 +2183,7 @@ function viewFinal(){
       <div style="overflow-x:auto"><table class="stbl ptbl"><thead><tr><th>#</th><th class="pn">Player</th><th>G</th><th>A</th><th>P</th><th>+/-</th><th>PIM</th><th>FO</th><th>FO%</th></tr></thead><tbody>
       ${list.map(s=>`<tr><td class="num">${s.n}</td><td class="pn">${esc(shortName(s.name))}</td><td>${s.G}</td><td>${s.A}</td><td class="pts">${s.P}</td><td class="${s.PM>0?"pos":s.PM<0?"neg":""}">${pmTxt(s.PM)}</td><td>${s.PIM}</td><td>${s.FOW+s.FOL?s.FOW+"-"+s.FOL:"—"}</td><td>${foPct(s)}</td></tr>`).join("")}
       </tbody></table></div>
-      <p class="hint" style="font-size:12px">+/- counts even-strength and shorthanded goals; power play goals don't count. FO is won-lost.${unk?` On-ice players weren't recorded for ${unk} goal${unk>1?"s":""}, so those aren't in +/-.`:""}</p>
+      <p class="hint" style="font-size:12px">+/- counts even-strength and shorthanded goals; power play and penalty shot goals don't count. FO is won-lost.${unk?` On-ice players weren't recorded for ${unk} goal${unk>1?"s":""}, so those aren't in +/-.`:""}</p>
     </div>`})()}
     <button class="btn btn-primary btn-big" id="photo">Save team summary photo</button>
     <button class="btn btn-navy btn-big" id="pphoto">Save player stats photo</button>
@@ -2010,7 +2238,7 @@ function playerStats(){
   for(const e of S.events){
     if(e.k==="goal"){
       if(e.s==="K"&&e.sc){const x=get(e.sc);x.G++;if(e.type==="PP")x.PPG++;if(e.type==="SH")x.SHG++;if(e===gw)x.GWG++;[e.a1,e.a2].filter(Boolean).forEach(a=>get(a).A++)}
-      if(e.type!=="PP"){if(Array.isArray(e.ice))e.ice.forEach(p=>{get(p).PM+=e.s==="K"?1:-1});else unk++}
+      if(e.type!=="PP"&&e.type!=="PS"){if(Array.isArray(e.ice))e.ice.forEach(p=>{get(p).PM+=e.s==="K"?1:-1});else unk++}
     }
     if(e.k==="pen"&&e.s==="K"&&e.pl)get(e.pl).PIM+=e.pim;
     if(e.k==="fo"&&e.pl){const x=get(e.pl);if(e.s==="K")x.FOW++;else x.FOL++}
@@ -2090,7 +2318,7 @@ async function makePlayerPhoto(){
     y+=20;
   }
   x.fillStyle="#4a5b74";x.font=`400 22px ${B}`;
-  x.fillText("+/- counts even-strength and shorthanded goals. Power play goals don't count. FO is won-lost.",P,y+20,W-2*P);
+  x.fillText("+/- counts even-strength and shorthanded goals. Power play and penalty shot goals don't count. FO is won-lost.",P,y+20,W-2*P);
   if(unk){y+=34;x.fillText(`On-ice players weren't recorded for ${unk} goal${unk>1?"s":""}, so those aren't in +/-.`,P,y+20,W-2*P)}
   y+=50;
   const FH=y+70,out=document.createElement("canvas");out.width=W;out.height=FH;const o=out.getContext("2d");
@@ -2175,10 +2403,10 @@ async function makePhoto(){
     const main=e.s==="K"?`#${e.sc.n} ${e.sc.name}`:S.opp;
     const isG=e===gw,tagW=(e.type!=="EV"?66:0)+(isG?80:0);fit(main,avail-tagW,28,700,B);const tw=x.measureText(main).width;
     x.fillText(main,tx,y+34);
-    if(e.type!=="EV"){x.fillStyle=e.type==="PP"?"#f4b223":"#d3212c";x.beginPath();x.roundRect(tx+tw+12,y+10,52,30,6);x.fill();x.fillStyle=e.type==="PP"?"#0d1b33":"#fff";x.font=`800 20px ${B}`;x.fillText(e.type,tx+tw+21,y+32)}
+    if(e.type!=="EV"){x.fillStyle=e.type==="PP"?"#f4b223":e.type==="PS"?"#123a7a":"#d3212c";x.beginPath();x.roundRect(tx+tw+12,y+10,52,30,6);x.fill();x.fillStyle=e.type==="PP"?"#0d1b33":"#fff";x.font=`800 20px ${B}`;x.fillText(e.type,tx+tw+21,y+32)}
     if(isG){const gx=tx+tw+12+(e.type!=="EV"?64:0);x.fillStyle="#178a4c";x.beginPath();x.roundRect(gx,y+10,68,30,6);x.fill();x.fillStyle="#fff";x.font=`800 20px ${B}`;x.fillText("GWG",gx+9,y+32)}
     x.fillStyle="#4a5b74";x.font=`400 24px ${B}`;
-    const sub=e.s==="K"?(e.a1?"Assists: "+[e.a1,e.a2].filter(Boolean).map(a=>"#"+a.n+" "+a.name).join(", "):"Unassisted"):(e.type==="PP"?"Power play goal":e.type==="SH"?"Shorthanded goal":"Even strength");
+    const sub=e.s==="K"?(e.a1?"Assists: "+[e.a1,e.a2].filter(Boolean).map(a=>"#"+a.n+" "+a.name).join(", "):e.type==="PS"?"Penalty shot":"Unassisted"):(e.type==="PP"?"Power play goal":e.type==="SH"?"Shorthanded goal":e.type==="PS"?"Penalty shot goal":"Even strength");
     const lines=wrap(sub,avail);lines.forEach((ln,i)=>x.fillText(ln,tx,y+66+i*30));
     const h=Math.max(86,58+lines.length*30+12);
     x.fillStyle=e.s==="K"?"#123a7a":"#2b2f37";x.fillRect(P,y+6,8,h-18);
